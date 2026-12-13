@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  Pós-instalação do Linux Mint (Xfce) — ASUS UL30Vt
-#  Uso:  bash pos-instalacao-mint.sh      (NÃO rode com sudo; ele pede a senha)
+#  Uso:  bash pos-instalacao-mint.sh        uso comum
+#         bash pos-instalacao-mint.sh dev    + ferramentas de desenvolvedor
+#  (NÃO rode com sudo; ele pede a senha quando precisar)
 #  Pode rodar de novo sem medo: o que já estiver feito é só refeito.
 # =============================================================================
 
@@ -10,12 +12,16 @@ GIT_NOME="Guilherme"
 GIT_EMAIL="16138982+gzmarques@users.noreply.github.com"
 TEMPERATURA_FILTRO=4000   # Kelvin. 6500 = sem filtro; 4500 leve; 4000 médio; 3500 forte
 INSTALAR_TEMA_FLUENT=1    # 1 = instala e aplica o tema Fluent (visual do Windows 11)
-TEMA_MODO="Light"         # "Light" (claro) ou "Dark" (escuro)
-FONTE="Noto Sans 10"      # ou "Inter 10"
-INSTALAR_CLAUDE=1         # 1 = instala o Claude Desktop (repositório oficial da Anthropic)
+TEMA_COR="dark"           # light (claro), dark (escuro) ou standard (misto)
+TEMA_TAMANHO="compact"    # compact (mais justo) ou standard
+ICONES="Fluent-dark"      # Fluent, Fluent-light ou Fluent-dark
+FONTE="Inter Thin 10"               # interface. Mais legível: "Inter Light 10" ou "Inter 10"
+FONTE_MONO="Noto Sans Mono Thin 10" # terminal/código. Mais legível: "Noto Sans Mono Light 10"
+FONTE_TITULO="Inter Medium 10"      # título das janelas
 INSTALAR_CHROME=1         # 1 = Google Chrome
 INSTALAR_TEAMVIEWER=1     # 1 = TeamViewer
-INSTALAR_VSCODE=1         # 1 = Visual Studio Code
+MODO_DEV=0                # 1 = sempre instala as ferramentas de dev (ou rode com "dev")
+                          #     Claude Desktop, VS Code, GitHub CLI, compiladores, Python...
 INSTALAR_NAPS2=1          # 1 = NAPS2 (digitalizar direto para PDF)
 CONFIGURAR_IMPRESSORA=1   # 1 = procura a HP na rede/USB e deixa como padrão (deixe-a ligada)
 APAGAR_TELA_MIN=15        # na tomada, a tela apaga após X min, SEM pedir senha (0 = nunca)
@@ -33,6 +39,16 @@ REPO_RAW="https://raw.githubusercontent.com/gzmarques/mint-setup/main"
 set -e
 if [ "$EUID" -eq 0 ]; then
   echo "Rode sem sudo: bash $0"; exit 1
+fi
+case "${1:-}" in
+  dev) MODO_DEV=1 ;;
+  "")  ;;
+  *)   echo "Opção desconhecida: $1   (use: bash $0   ou   bash $0 dev)"; exit 1 ;;
+esac
+if [ "$MODO_DEV" = "1" ]; then
+  echo -e "\e[1;35mModo desenvolvedor: LIGADO\e[0m"
+else
+  echo -e "\e[0;90mModo desenvolvedor: desligado  (para ligar: bash $0 dev)\e[0m"
 fi
 
 # ---- Barra de progresso fixa no rodapé do terminal ---------------------------
@@ -121,12 +137,12 @@ aptq full-upgrade -y
 # 2. Programas ---------------------------------------------------------------
 passo "Instalando programas"
 PACOTES=(
-  git curl wget build-essential htop btop neofetch tree ncdu file-roller
+  git curl wget htop btop neofetch tree ncdu file-roller
   zip unzip p7zip-full unrar xclip libreoffice libreoffice-l10n-pt-br
   libreoffice-help-pt-br fonts-crosextra-carlito fonts-crosextra-caladea
   hplip ipp-usb sane-airscan simple-scan ufw xfce4-clipman lm-sensors
   mesa-utils redshift zram-tools gnupg gnome-keyring sassc
-  fonts-noto-core fonts-inter xfce4-panel-profiles
+  fonts-noto-core fonts-noto-extra fonts-inter xfce4-panel-profiles
 )
 faltando=()
 for p in "${PACOTES[@]}"; do instalado "$p" || faltando+=("$p"); done
@@ -135,6 +151,21 @@ if [ ${#faltando[@]} -gt 0 ]; then
   aptq install -y "${faltando[@]}"
 else
   echo "Os ${#PACOTES[@]} programas já estão instalados."
+fi
+
+# 2b. Ferramentas de desenvolvedor (só no modo dev) ------------------------------
+if [ "$MODO_DEV" = "1" ]; then
+  passo "Ferramentas de desenvolvedor"
+  PACOTES_DEV=(build-essential gh python3-venv python3-pip jq sqlite3 shellcheck)
+  faltando=()
+  for p in "${PACOTES_DEV[@]}"; do instalado "$p" || faltando+=("$p"); done
+  if [ ${#faltando[@]} -gt 0 ]; then
+    aptq install -y "${faltando[@]}"
+  else
+    echo "Já estão todas instaladas."
+  fi
+else
+  pular "Ferramentas de desenvolvedor: modo dev desligado"
 fi
 
 # 3. zram: swap comprimida na RAM (menos escrita no SSD, mais fôlego) -----------
@@ -225,7 +256,7 @@ EOF
 # 9. Claude Desktop (beta oficial para Linux) -----------------------------------
 #    Vem do repositório da Anthropic, então as atualizações chegam junto com as
 #    do sistema (inclusive pelas atualizações automáticas do passo 4).
-if [ "$INSTALAR_CLAUDE" = "1" ] && ! instalado claude-desktop; then
+if [ "$MODO_DEV" = "1" ] && ! instalado claude-desktop; then
   passo "Instalando o Claude Desktop"
   CHAVE=/usr/share/keyrings/claude-desktop-archive-keyring.asc
   sudo curl -fsSLo "$CHAVE" https://downloads.claude.ai/claude-desktop/key.asc
@@ -240,7 +271,7 @@ if [ "$INSTALAR_CLAUDE" = "1" ] && ! instalado claude-desktop; then
     sudo rm -f "$CHAVE"
   fi
 else
-  pular "$(instalado claude-desktop && echo 'Claude Desktop já instalado' || echo 'Claude Desktop desligado no topo')"
+  pular "$(instalado claude-desktop && echo 'Claude Desktop já instalado' || echo 'Claude Desktop: modo dev desligado')"
 fi
 
 # 10. Chrome, TeamViewer e VS Code ----------------------------------------------
@@ -267,7 +298,7 @@ else
   pular "$(instalado teamviewer && echo 'TeamViewer já instalado' || echo 'TeamViewer desligado no topo')"
 fi
 
-if [ "$INSTALAR_VSCODE" = "1" ] && ! instalado code; then
+if [ "$MODO_DEV" = "1" ] && ! instalado code; then
   passo "Instalando o VS Code"
   wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "$debs/microsoft.gpg"
   sudo install -D -o root -g root -m 644 "$debs/microsoft.gpg" /etc/apt/keyrings/packages.microsoft.gpg
@@ -278,7 +309,7 @@ if [ "$INSTALAR_VSCODE" = "1" ] && ! instalado code; then
   aptq update
   aptq install -y code
 else
-  pular "$(instalado code && echo 'VS Code já instalado' || echo 'VS Code desligado no topo')"
+  pular "$(instalado code && echo 'VS Code já instalado' || echo 'VS Code: modo dev desligado')"
 fi
 
 if [ "$INSTALAR_NAPS2" = "1" ] && ! instalado naps2; then
@@ -297,8 +328,12 @@ rm -rf "$debs"
 
 # 11. Tema Windows 11 (opcional) ------------------------------------------------
 #     Versão sem blur, de propósito: o desfoque pesa na placa Intel antiga.
+# Nome que o instalador do Fluent dá à pasta: Fluent-round-Dark-compact etc.
+case "$TEMA_COR" in light) _cor="-Light" ;; dark) _cor="-Dark" ;; *) _cor="" ;; esac
+case "$TEMA_TAMANHO" in compact) _tam="-compact" ;; *) _tam="" ;; esac
+TEMA="Fluent-round${_cor}${_tam}"
 if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
-  if [ -d ~/.themes/"Fluent-round-${TEMA_MODO}" ] && [ -d ~/.local/share/icons/Fluent ]; then
+  if [ -d ~/.themes/"$TEMA" ] && [ -d ~/.local/share/icons/"$ICONES" ]; then
     pular "Tema Fluent já instalado"
   else
   passo "Instalando o tema Fluent (cantos arredondados)"
@@ -315,22 +350,25 @@ if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
   }
   clonar https://github.com/vinceliuice/Fluent-gtk-theme.git  "$tmp/gtk"
   clonar https://github.com/vinceliuice/Fluent-icon-theme.git "$tmp/icons"
-  (cd "$tmp/gtk"   && ./install.sh --tweaks round)
+  # Instala só a variante escolhida (mais rápido que instalar todas)
+  (cd "$tmp/gtk"   && ./install.sh --tweaks round -c "$TEMA_COR" -s "$TEMA_TAMANHO")
   (cd "$tmp/icons" && ./install.sh)
   rm -rf "$tmp"
   fi
 
   if command -v xfconf-query >/dev/null; then
     passo "Aplicando o visual"
-    TEMA="Fluent-round-${TEMA_MODO}"
     xfconf-query -c xsettings -p /Net/ThemeName     -s "$TEMA"
-    xfconf-query -c xsettings -p /Net/IconThemeName -s "Fluent"
+    xfconf-query -c xsettings -p /Net/IconThemeName -s "$ICONES"
     xfconf-query -c xsettings -p /Gtk/FontName      -s "$FONTE"
+    xfconf-query -c xsettings -p /Gtk/MonospaceFontName -n -t string -s "$FONTE_MONO"
+    # Terminal do Xfce usando a fonte mono do sistema
+    xfconf-query -c xfce4-terminal -p /font-use-system -n -t bool -s true 2>/dev/null || true
     # Bordas e botões das janelas (só se o tema trouxer a parte do Xfwm)
     for d in ~/.themes/"$TEMA" /usr/share/themes/"$TEMA"; do
       if [ -d "$d/xfwm4" ]; then
         xfconf-query -c xfwm4 -p /general/theme      -s "$TEMA"
-        xfconf-query -c xfwm4 -p /general/title_font -s "${FONTE% *} Bold ${FONTE##* }"
+        xfconf-query -c xfwm4 -p /general/title_font -s "$FONTE_TITULO"
         break
       fi
     done
