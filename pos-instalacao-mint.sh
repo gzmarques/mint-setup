@@ -3,6 +3,8 @@
 #  Pós-instalação do Linux Mint (Xfce) — ASUS UL30Vt
 #  Uso:  bash pos-instalacao-mint.sh        uso comum
 #         bash pos-instalacao-mint.sh dev    + ferramentas de desenvolvedor
+#         bash pos-instalacao-mint.sh barra [classica|centralizada] [pequenos|grandes]
+#                                            só remonta a barra de tarefas
 #  (NÃO rode com sudo; ele pede a senha quando precisar)
 #  Pode rodar de novo sem medo: o que já estiver feito é só refeito.
 # =============================================================================
@@ -30,9 +32,15 @@ LIGAR_FIREWALL=1          # 1 = liga o firewall (bloqueia conexões de fora; o r
 
 # Barra de tarefas no estilo Windows 11 (ícones no meio, menu Iniciar com
 # pesquisa e grade de fixados, relógio em duas linhas no canto):
-BARRA_WIN11=1             # 1 = monta a barra (só se ainda não estiver montada)
+BARRA_WIN11=1             # 1 = monta a barra (e remonta se o estilo abaixo mudar)
                           # 2 = remonta sempre (a barra atual vai para um backup)
                           # 0 = não mexe na barra
+ESTILO_BARRA="classica"   # classica: ícones à esquerda, cada janela com o nome
+                          #   ao lado (Windows 11 com "Combinar botões: Nunca")
+                          # centralizada: ícones no meio, só ícones (padrão do Win11)
+ICONES_BARRA="pequenos"   # pequenos (barra de 30 px) ou grandes (48 px)
+# Para trocar só a barra, sem rodar o resto:
+#   bash pos-instalacao-mint.sh barra centralizada grandes
 # Programas fixados na barra e no menu Iniciar, na ordem. Os que não estiverem
 # instalados são ignorados. Nome = arquivo em /usr/share/applications sem o .desktop
 FIXADOS=(firefox google-chrome thunar libreoffice-writer)
@@ -52,8 +60,22 @@ if [ "$EUID" -eq 0 ]; then
 fi
 case "${1:-}" in
   dev) MODO_DEV=1 ;;
+  barra)
+    # Só a barra de tarefas: lê as funções do passo 12 e sai
+    for a in "${@:2}"; do
+      case "$a" in
+        classica|clássica|classico|clássico) ESTILO_BARRA=classica ;;
+        centralizada|centro|central)          ESTILO_BARRA=centralizada ;;
+        pequenos|pequeno|grandes|grande)      ICONES_BARRA="${a%s}s" ;;
+        *) echo "Opção desconhecida: $a   (use: classica, centralizada, pequenos ou grandes)"; exit 1 ;;
+      esac
+    done
+    # shellcheck source=/dev/null
+    source <(sed -n '/^# >>> BARRA/,/^# <<< BARRA/p' "$0")
+    montar_barra_win11
+    exit 0 ;;
   "")  ;;
-  *)   echo "Opção desconhecida: $1   (use: bash $0   ou   bash $0 dev)"; exit 1 ;;
+  *)   echo "Opção desconhecida: $1   (use: bash $0,  bash $0 dev  ou  bash $0 barra)"; exit 1 ;;
 esac
 if [ "$MODO_DEV" = "1" ]; then
   echo -e "\e[1;35mModo desenvolvedor: LIGADO\e[0m"
@@ -427,13 +449,24 @@ else
 fi
 
 # 12. Barra de tarefas no estilo Windows 11 -------------------------------------
-#     Fica assim, da esquerda para a direita:
-#       [espaço] [Iniciar] [programas fixados e abertos] [espaço] [bandeja] [relógio]
-#     Os dois espaços se esticam e empurram o Iniciar e o dock para o meio.
+#     Dois estilos (ESTILO_BARRA no topo), da esquerda para a direita:
+#       classica:     [Iniciar] [fixados] [janelas com nome] ......... [bandeja] [relógio]
+#       centralizada: ...... [Iniciar] [fixados e abertos] ...... [bandeja] [relógio]
+#     Os "......" são espaços que se esticam e empurram o resto.
+#     Para trocar só a barra depois:  bash pos-instalacao-mint.sh barra classica pequenos
+# >>> BARRA (não apague esta linha: o modo "barra" lê daqui até a marca do fim)
 
-# A barra já foi montada antes? (tem o dock nela, ou a marca deixada pelo script)
+# Estilo atual, gravado na marca que o script deixa ao montar a barra
+estilo_barra_atual() { echo "$ESTILO_BARRA $ICONES_BARRA"; }
+
+# A barra já está montada com o estilo escolhido?
 barra_win11_montada() {
-  [ -f ~/.config/xfce4/panel/.barra-win11 ] && return 0
+  local marca=~/.config/xfce4/panel/.barra-win11
+  if [ -f "$marca" ]; then
+    [ "$(cat "$marca")" = "$(estilo_barra_atual)" ]
+    return
+  fi
+  # Barra com dock montada à mão: não mexe
   xfconf-query -c xfce4-panel -lv 2>/dev/null | grep -qE '^/plugins/plugin-[0-9]+ +docklike$'
 }
 
@@ -449,13 +482,40 @@ fixados_instalados() {
 
 montar_barra_win11() {
   local data cfg n=0 ids=() args=() fixados=() p P W C icone versao
+  local altura icone_painel icone_dock icone_bandeja
   data=$(date +%Y%m%d-%H%M%S)
   cfg=~/.config/xfce4/panel
   mapfile -t fixados < <(fixados_instalados)
 
+  # Tamanhos (em pixels)
+  if [ "$ICONES_BARRA" = "grandes" ]; then
+    altura=48; icone_painel=24; icone_dock=28; icone_bandeja=20
+  else
+    altura=30; icone_painel=16; icone_dock=20; icone_bandeja=16
+  fi
+
   xq()   { xfconf-query -c xfce4-panel -p "$1" -n -t "$2" -s "$3"; }
   novo() { n=$((n + 1)); ids+=("$n"); xq "/plugins/plugin-$n" string "$1"; }
   tem_plugin() { [ -f "/usr/share/xfce4/panel/plugins/$1.desktop" ]; }
+  espaco() {      # espaço transparente que se estica
+    novo separator
+    xq "/plugins/plugin-$n/style"  uint 0
+    xq "/plugins/plugin-$n/expand" bool true
+  }
+  atalhos() {     # um atalho na barra para cada programa fixado
+    for p in "${fixados[@]}"; do
+      novo launcher
+      mkdir -p "$cfg/launcher-$n"
+      cp "$p" "$cfg/launcher-$n/"
+      xfconf-query -c xfce4-panel -p "/plugins/plugin-$n/items" -n -a -t string -s "$(basename "$p")"
+    done
+  }
+  janelas() {     # botões das janelas abertas; $1 = true mostra o nome ao lado
+    novo tasklist
+    xq "/plugins/plugin-$n/show-labels"  bool "$1"
+    xq "/plugins/plugin-$n/flat-buttons" bool true
+    xq "/plugins/plugin-$n/show-handle"  bool false
+  }
 
   # Guarda a barra atual antes de mexer (nada é apagado)
   if xfce4-panel-profiles save ~/painel-antes-win11-"$data".tar.bz2 >/dev/null 2>&1; then
@@ -470,28 +530,36 @@ montar_barra_win11() {
   xfconf-query -c xfce4-panel -p /panels  -r -R 2>/dev/null || true
   xfconf-query -c xfce4-panel -p /plugins -r -R 2>/dev/null || true
 
-  # Espaço que se estica (empurra o resto para o meio)
-  novo separator
-  xq "/plugins/plugin-$n/style"  uint 0      # transparente, sem linha
-  xq "/plugins/plugin-$n/expand" bool true
+  # Na centralizada, um espaço antes empurra o Iniciar para o meio
+  [ "$ESTILO_BARRA" = "centralizada" ] && espaco
 
-  # Botão Iniciar: Whisker Menu com cara de menu do Windows 11
+  # Botão Iniciar: Whisker Menu arrumado como o Iniciar do Windows 11
+  #   pesquisa no topo; fileira fina de categorias (só ícones) logo abaixo;
+  #   grade dos fixados com o nome embaixo de cada ícone; na faixa de baixo,
+  #   foto e nome à esquerda e os botões (Configurações, Bloquear, Reiniciar,
+  #   Desligar) à direita.
   novo whiskermenu
   W="/plugins/plugin-$n"
-  xq "$W/view-mode"                   int  0     # grade de ícones
-  xq "$W/default-category"            int  0     # abre nos Favoritos (os fixados)
-  xq "$W/position-search-alternate"   bool false # pesquisa no topo
-  xq "$W/position-profile-alternate"  bool true  # foto e nome embaixo
-  xq "$W/category-show-name"          bool false # categorias só como ícones (lista fininha)
-  xq "$W/launcher-show-description"   bool false
-  xq "$W/show-button-title"           bool false
-  xq "$W/menu-width"                  int  600
-  xq "$W/menu-height"                 int  600
-  # Só Bloquear, Reiniciar e Desligar à mostra
-  for C in settings switchuser logoutuser suspend hibernate logout menueditor profile; do
+  xq "$W/view-mode"                      int  0     # grade de ícones
+  xq "$W/default-category"               int  0     # abre nos Favoritos (os fixados)
+  xq "$W/launcher-show-name"             bool true  # nome embaixo do ícone
+  xq "$W/launcher-show-description"      bool false
+  xq "$W/launcher-icon-size"             int  2     # 32 px, como os fixados do Win11
+  xq "$W/position-search-alternate"      bool false # pesquisa no topo
+  xq "$W/position-categories-horizontal" bool true  # categorias numa fileira, não na lateral
+  xq "$W/position-categories-alternate"  bool false # fileira logo abaixo da pesquisa
+  xq "$W/category-show-name"             bool false # categorias só como ícones
+  xq "$W/category-icon-size"             int  0     # 16 px
+  xq "$W/position-profile-alternate"     bool true  # foto, nome e botões embaixo
+  xq "$W/position-commands-alternate"    bool false # botões na faixa de baixo, à direita
+  xq "$W/profile-shape"                  int  0     # foto redonda
+  xq "$W/show-button-title"              bool false
+  xq "$W/menu-width"                     int  640
+  xq "$W/menu-height"                    int  620
+  for C in switchuser logoutuser suspend hibernate logout menueditor profile; do
     xq "$W/show-command-$C" bool false
   done
-  for C in lockscreen restart shutdown; do
+  for C in settings lockscreen restart shutdown; do
     xq "$W/show-command-$C" bool true
   done
   # Logo do Windows 11 colorido no botão (vem com os ícones Win11)
@@ -504,34 +572,38 @@ montar_barra_win11() {
     xfconf-query -c xfce4-panel -p "$W/favorites" -n -a "${args[@]}"
   fi
 
-  if tem_plugin docklike; then
-    # Dock: programas fixados e abertos no mesmo lugar, como no Windows 11
+  if [ "$ESTILO_BARRA" = "classica" ]; then
+    # Como o Windows 11 com "Combinar botões: Nunca": cada janela com o nome
+    atalhos
+    janelas true
+  elif tem_plugin docklike; then
+    # Dock: programas fixados e abertos no mesmo lugar, como no Windows 11.
+    # O tamanho do ícone é fixado; sem isso o dock usa 80% da altura da barra.
     novo docklike
-    if [ ${#fixados[@]} -gt 0 ]; then
-      { echo "[user]"; printf 'pinned='; printf '%s;' "${fixados[@]}"; echo; } > "$cfg/docklike-$n.rc"
-    fi
+    {
+      echo "[user]"
+      echo "forceIconSize=true"
+      echo "iconSize=$icone_dock"
+      if [ ${#fixados[@]} -gt 0 ]; then printf 'pinned='; printf '%s;' "${fixados[@]}"; echo; fi
+    } > "$cfg/docklike-$n.rc"
   else
-    # Sem o dock: um atalho para cada fixado + botões de janela só com ícone
-    for p in "${fixados[@]}"; do
-      novo launcher
-      mkdir -p "$cfg/launcher-$n"
-      cp "$p" "$cfg/launcher-$n/"
-      xfconf-query -c xfce4-panel -p "/plugins/plugin-$n/items" -n -a -t string -s "$(basename "$p")"
-    done
-    novo tasklist
-    xq "/plugins/plugin-$n/show-labels"  bool false
-    xq "/plugins/plugin-$n/flat-buttons" bool true
-    xq "/plugins/plugin-$n/show-handle"  bool false
+    # Sem o dock: atalhos + botões de janela só com ícone
+    atalhos
+    janelas false
   fi
 
-  # Outro espaço que se estica
-  novo separator
-  xq "/plugins/plugin-$n/style"  uint 0
-  xq "/plugins/plugin-$n/expand" bool true
+  espaco
 
   # Bandeja (rede, atualizações...), som, energia e notificações, se existirem
   for p in systray xapp-status-plugin pulseaudio power-manager-plugin notification-plugin; do
-    tem_plugin "$p" && novo "$p"
+    tem_plugin "$p" || continue
+    novo "$p"
+    if [ "$p" = "systray" ]; then
+      # Uma fileira só (sem isso os ícones pequenos ficam empilhados em duas)
+      xq "/plugins/plugin-$n/single-row"   bool true
+      xq "/plugins/plugin-$n/square-icons" bool false
+      xq "/plugins/plugin-$n/icon-size"    int  "$icone_bandeja"
+    fi
   done
 
   # Relógio em duas linhas: hora em cima, data embaixo
@@ -541,8 +613,13 @@ montar_barra_win11() {
   xq "/plugins/plugin-$n/digital-time-format" string "%H:%M"
   xq "/plugins/plugin-$n/digital-date-format" string "%d/%m/%Y"
   xq "/plugins/plugin-$n/tooltip-format"      string "%A, %d de %B de %Y"
+  if [ "$ICONES_BARRA" != "grandes" ]; then
+    # Letra um pouco menor para as duas linhas caberem na barra de 30 px
+    xq "/plugins/plugin-$n/digital-time-font" string "Inter 9"
+    xq "/plugins/plugin-$n/digital-date-font" string "Inter 8"
+  fi
 
-  # A barra em si: embaixo, largura toda, 48 px de altura, travada
+  # A barra em si: embaixo, largura toda, travada
   P=/panels/panel-1
   xfconf-query -c xfce4-panel -p /panels -n -a -t int -s 1
   args=()
@@ -550,9 +627,9 @@ montar_barra_win11() {
   xfconf-query -c xfce4-panel -p "$P/plugin-ids" -n -a "${args[@]}"
   xq "$P/position"        string "p=8;x=0;y=0"
   xq "$P/mode"            uint   0     # horizontal
-  xq "$P/size"            uint   48
+  xq "$P/size"            uint   "$altura"
   xq "$P/nrows"           uint   1
-  xq "$P/icon-size"       uint   24
+  xq "$P/icon-size"       uint   "$icone_painel"
   xq "$P/position-locked" bool   true
   # A largura mudou de tipo no Xfce 4.20 (antes era número inteiro)
   versao=$(xfce4-panel --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1)
@@ -564,16 +641,17 @@ montar_barra_win11() {
   if [ "$TEMA_COR" = "dark" ]; then xq "$P/dark-mode" bool true; fi
 
   # Reinicia a barra para ela ler tudo de novo. O dock é fechado antes para
-  # não regravar por cima a lista de fixados que acabamos de escrever.
+  # não regravar por cima a configuração que acabamos de escrever.
   pkill '^panel-[0-9]+-dockl' 2>/dev/null || true
   if pgrep -x xfce4-panel >/dev/null; then
     xfce4-panel -r
   else
     (setsid xfce4-panel >/dev/null 2>&1 &)
   fi
-  touch "$cfg/.barra-win11"
-  echo "Barra montada: ${#fixados[@]} programa(s) fixado(s)."
+  estilo_barra_atual > "$cfg/.barra-win11"
+  echo "Barra montada ($ESTILO_BARRA, ícones $ICONES_BARRA): ${#fixados[@]} programa(s) fixado(s)."
 }
+# <<< BARRA
 
 if [ ! -f "$PAINEL_SALVO" ] && [[ "$REPO_RAW" != *SEU-USUARIO* ]]; then
   PAINEL_SALVO="$(mktemp -d)/painel-win11.tar.bz2"
@@ -585,9 +663,9 @@ if [ -s "$PAINEL_SALVO" ]; then
 elif ! command -v xfconf-query >/dev/null; then
   motivo_barra="Barra de tarefas: Xfce não encontrado"
 elif [ "$BARRA_WIN11" = "2" ] || { [ "$BARRA_WIN11" = "1" ] && ! barra_win11_montada; }; then
-  modo_barra=win11; nome_barra="Montando a barra no estilo Windows 11"
+  modo_barra=win11; nome_barra="Montando a barra ($ESTILO_BARRA, ícones $ICONES_BARRA)"
 elif [ "$BARRA_WIN11" = "1" ]; then
-  motivo_barra="Barra Windows 11 já montada (para remontar: BARRA_WIN11=2)"
+  motivo_barra="Barra já montada no estilo $ESTILO_BARRA, ícones $ICONES_BARRA"
 fi
 if [ "$modo_barra" = "nada" ]; then
   pular "$motivo_barra"
