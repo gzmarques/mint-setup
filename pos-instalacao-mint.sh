@@ -177,14 +177,14 @@ passo "Escrevendo ~/.bash_aliases"
 cat > ~/.bash_aliases <<'EOF'
 # ---------- Prompt ----------
 # Fica assim:
-#   [21:50:03] ~/projetos/zmness (main)
+#   [21:50:03] guilherme@UL30VT-X1 ~/projetos/zmness (main)
 #   $
 __git_branch() {
   local b
   b=$(git symbolic-ref --short HEAD 2>/dev/null) || return
   echo " ($b)"
 }
-PS1='\[\e[0;90m\][\t]\[\e[0m\] \[\e[1;34m\]\w\[\e[0;33m\]$(__git_branch)\[\e[0m\]\n\$ '
+PS1='\[\e[0;90m\][\t]\[\e[0m\] \[\e[1;32m\]\u@\h\[\e[0m\] \[\e[1;34m\]\w\[\e[0;33m\]$(__git_branch)\[\e[0m\]\n\$ '
 
 # ---------- Histórico com data e hora ----------
 HISTTIMEFORMAT='%d/%m %H:%M:%S  '
@@ -360,16 +360,10 @@ passo "Área de transferência no Super+V"
 if command -v xfconf-query >/dev/null; then
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>v" \
     -n -t string -s "xfce4-clipman-history" 2>/dev/null || true
-  # Liga o Clipman agora e a cada login
-  mkdir -p ~/.config/autostart
-  cat > ~/.config/autostart/clipman.desktop <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Clipman
-Exec=xfce4-clipman
-X-GNOME-Autostart-enabled=true
-Hidden=false
-EOF
+  # O pacote do Clipman já liga ele a cada login (/etc/xdg/autostart).
+  # Remove a entrada duplicada que versões antigas deste script criavam
+  # (era ela que causava o aviso "já está em execução" ao ligar).
+  rm -f ~/.config/autostart/clipman.desktop
   pgrep -x xfce4-clipman >/dev/null || (setsid xfce4-clipman >/dev/null 2>&1 &)
 fi
 
