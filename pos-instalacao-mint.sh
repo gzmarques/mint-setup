@@ -155,8 +155,7 @@ PACOTES=(
   fonts-noto-core fonts-noto-extra fonts-inter xfce4-panel-profiles
 )
 if [ "$BARRA_WIN11" != "0" ]; then
-  # Dock (faz o papel da barra de tarefas do Windows 11) e menu Iniciar
-  PACOTES+=(xfce4-docklike-plugin xfce4-whiskermenu-plugin)
+  PACOTES+=(xfce4-whiskermenu-plugin)   # menu Iniciar
 fi
 faltando=()
 for p in "${PACOTES[@]}"; do instalado "$p" || faltando+=("$p"); done
@@ -165,6 +164,31 @@ if [ ${#faltando[@]} -gt 0 ]; then
   aptq install -y "${faltando[@]}"
 else
   echo "Os ${#PACOTES[@]} programas já estão instalados."
+fi
+
+# Dock (faz o papel da barra de tarefas do Windows 11). Ele não existe no
+# repositório do Ubuntu 24.04, que é a base do Mint 22: vem do PPA oficial da
+# equipe do Xubuntu. A trava em preferences.d faz esse PPA fornecer SÓ o dock,
+# nada mais do sistema é trocado por ele. Se der errado, o script não para:
+# a barra é montada com os botões de janela que já vêm no Xfce.
+if [ "$BARRA_WIN11" != "0" ] && ! instalado xfce4-docklike-plugin; then
+  if ! apt-cache show xfce4-docklike-plugin >/dev/null 2>&1; then
+    echo "O dock não está nos repositórios do Mint; adicionando o PPA do Xubuntu (só para ele)..."
+    sudo tee /etc/apt/preferences.d/xubuntu-extras-so-dock >/dev/null <<'EOF'
+# PPA xubuntu-dev/extras: usado só para o xfce4-docklike-plugin
+Package: *
+Pin: release o=LP-PPA-xubuntu-dev-extras
+Pin-Priority: 1
+
+Package: xfce4-docklike-plugin
+Pin: release o=LP-PPA-xubuntu-dev-extras
+Pin-Priority: 500
+EOF
+    sudo add-apt-repository -y ppa:xubuntu-dev/extras || true
+    aptq update || true
+  fi
+  aptq install -y xfce4-docklike-plugin \
+    || echo "!! Não consegui instalar o dock. A barra vai usar os botões de janela do Xfce."
 fi
 
 # 2b. Ferramentas de desenvolvedor (só no modo dev) ------------------------------
@@ -407,8 +431,9 @@ fi
 #       [espaço] [Iniciar] [programas fixados e abertos] [espaço] [bandeja] [relógio]
 #     Os dois espaços se esticam e empurram o Iniciar e o dock para o meio.
 
-# A barra já foi montada antes? (tem o dock nela)
+# A barra já foi montada antes? (tem o dock nela, ou a marca deixada pelo script)
 barra_win11_montada() {
+  [ -f ~/.config/xfce4/panel/.barra-win11 ] && return 0
   xfconf-query -c xfce4-panel -lv 2>/dev/null | grep -qE '^/plugins/plugin-[0-9]+ +docklike$'
 }
 
@@ -479,10 +504,24 @@ montar_barra_win11() {
     xfconf-query -c xfce4-panel -p "$W/favorites" -n -a "${args[@]}"
   fi
 
-  # Dock: programas fixados e abertos no mesmo lugar, como no Windows 11
-  novo docklike
-  if [ ${#fixados[@]} -gt 0 ]; then
-    { echo "[user]"; printf 'pinned='; printf '%s;' "${fixados[@]}"; echo; } > "$cfg/docklike-$n.rc"
+  if tem_plugin docklike; then
+    # Dock: programas fixados e abertos no mesmo lugar, como no Windows 11
+    novo docklike
+    if [ ${#fixados[@]} -gt 0 ]; then
+      { echo "[user]"; printf 'pinned='; printf '%s;' "${fixados[@]}"; echo; } > "$cfg/docklike-$n.rc"
+    fi
+  else
+    # Sem o dock: um atalho para cada fixado + botões de janela só com ícone
+    for p in "${fixados[@]}"; do
+      novo launcher
+      mkdir -p "$cfg/launcher-$n"
+      cp "$p" "$cfg/launcher-$n/"
+      xfconf-query -c xfce4-panel -p "/plugins/plugin-$n/items" -n -a -t string -s "$(basename "$p")"
+    done
+    novo tasklist
+    xq "/plugins/plugin-$n/show-labels"  bool false
+    xq "/plugins/plugin-$n/flat-buttons" bool true
+    xq "/plugins/plugin-$n/show-handle"  bool false
   fi
 
   # Outro espaço que se estica
@@ -532,6 +571,7 @@ montar_barra_win11() {
   else
     (setsid xfce4-panel >/dev/null 2>&1 &)
   fi
+  touch "$cfg/.barra-win11"
   echo "Barra montada: ${#fixados[@]} programa(s) fixado(s)."
 }
 
