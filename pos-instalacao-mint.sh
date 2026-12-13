@@ -19,7 +19,6 @@ TEMA_TAMANHO="compact"    # compact (mais justo) ou standard
 ICONES="Win11-dark"       # Win11 ou Win11-dark (ícones do Windows 11)
                           # ou Fluent, Fluent-light, Fluent-dark
 FONTE="Inter Thin 10"               # interface. Mais legível: "Inter Light 10" ou "Inter 10"
-FONTE_MONO="Noto Sans Mono Thin 10" # terminal/código. Mais legível: "Noto Sans Mono Light 10"
 FONTE_TITULO="Inter Medium 10"      # título das janelas
 INSTALAR_CHROME=1         # 1 = Google Chrome
 INSTALAR_TEAMVIEWER=1     # 1 = TeamViewer
@@ -429,9 +428,12 @@ if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
     xfconf-query -c xsettings -p /Net/ThemeName     -s "$TEMA"
     xfconf-query -c xsettings -p /Net/IconThemeName -s "$ICONES"
     xfconf-query -c xsettings -p /Gtk/FontName      -s "$FONTE"
-    xfconf-query -c xsettings -p /Gtk/MonospaceFontName -n -t string -s "$FONTE_MONO"
-    # Terminal do Xfce usando a fonte mono do sistema
-    xfconf-query -c xfce4-terminal -p /font-use-system -n -t bool -s true 2>/dev/null || true
+    # Terminal e fonte de código ficam no padrão do Mint. Desfaz a fonte Thin
+    # que uma versão anterior deste script aplicava (ficava ruim de ler).
+    if [ "$(xfconf-query -c xsettings -p /Gtk/MonospaceFontName 2>/dev/null)" = "Noto Sans Mono Thin 10" ]; then
+      xfconf-query -c xsettings -p /Gtk/MonospaceFontName -s "Monospace 10"
+      xfconf-query -c xfce4-terminal -p /font-use-system -r 2>/dev/null || true
+    fi
     # Bordas e botões das janelas (só se o tema trouxer a parte do Xfwm)
     for d in ~/.themes/"$TEMA" /usr/share/themes/"$TEMA"; do
       if [ -d "$d/xfwm4" ]; then
