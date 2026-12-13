@@ -80,7 +80,13 @@ passo() {
   echo -e "\n\e[1;36m==> $1\e[0m"
   barra_desenhar
 }
-pular() { ETAPA=$((ETAPA + 1)); barra_desenhar; }   # etapa desligada no topo
+# Etapa que não precisa rodar (desligada no topo ou já feita): conta na barra e segue
+pular() {
+  ETAPA=$((ETAPA + 1))
+  [ -n "$1" ] && echo -e "\n\e[0;90m--  $1\e[0m"
+  barra_desenhar
+}
+instalado() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
 
 ao_sair() {
   local codigo=$?
@@ -114,19 +120,22 @@ aptq full-upgrade -y
 
 # 2. Programas ---------------------------------------------------------------
 passo "Instalando programas"
-aptq install -y \
-  git curl wget build-essential \
-  htop btop neofetch tree ncdu \
-  file-roller zip unzip p7zip-full unrar xclip \
-  libreoffice libreoffice-l10n-pt-br libreoffice-help-pt-br \
-  fonts-crosextra-carlito fonts-crosextra-caladea \
-  hplip ipp-usb sane-airscan simple-scan \
-  ufw xfce4-clipman \
-  lm-sensors mesa-utils \
-  redshift \
-  zram-tools \
-  gnupg gnome-keyring \
-  sassc fonts-noto-core fonts-inter xfce4-panel-profiles
+PACOTES=(
+  git curl wget build-essential htop btop neofetch tree ncdu file-roller
+  zip unzip p7zip-full unrar xclip libreoffice libreoffice-l10n-pt-br
+  libreoffice-help-pt-br fonts-crosextra-carlito fonts-crosextra-caladea
+  hplip ipp-usb sane-airscan simple-scan ufw xfce4-clipman lm-sensors
+  mesa-utils redshift zram-tools gnupg gnome-keyring sassc
+  fonts-noto-core fonts-inter xfce4-panel-profiles
+)
+faltando=()
+for p in "${PACOTES[@]}"; do instalado "$p" || faltando+=("$p"); done
+if [ ${#faltando[@]} -gt 0 ]; then
+  echo "Faltam ${#faltando[@]} de ${#PACOTES[@]}: ${faltando[*]}"
+  aptq install -y "${faltando[@]}"
+else
+  echo "Os ${#PACOTES[@]} programas já estão instalados."
+fi
 
 # 3. zram: swap comprimida na RAM (menos escrita no SSD, mais fôlego) -----------
 passo "Configurando zram"
@@ -216,7 +225,7 @@ EOF
 # 9. Claude Desktop (beta oficial para Linux) -----------------------------------
 #    Vem do repositório da Anthropic, então as atualizações chegam junto com as
 #    do sistema (inclusive pelas atualizações automáticas do passo 4).
-if [ "$INSTALAR_CLAUDE" = "1" ]; then
+if [ "$INSTALAR_CLAUDE" = "1" ] && ! instalado claude-desktop; then
   passo "Instalando o Claude Desktop"
   CHAVE=/usr/share/keyrings/claude-desktop-archive-keyring.asc
   sudo curl -fsSLo "$CHAVE" https://downloads.claude.ai/claude-desktop/key.asc
@@ -231,7 +240,7 @@ if [ "$INSTALAR_CLAUDE" = "1" ]; then
     sudo rm -f "$CHAVE"
   fi
 else
-  pular
+  pular "$(instalado claude-desktop && echo 'Claude Desktop já instalado' || echo 'Claude Desktop desligado no topo')"
 fi
 
 # 10. Chrome, TeamViewer e VS Code ----------------------------------------------
@@ -242,23 +251,23 @@ baixar_deb() {   # baixar_deb URL arquivo  (insiste se a internet cair)
 }
 debs=$(mktemp -d)
 
-if [ "$INSTALAR_CHROME" = "1" ]; then
+if [ "$INSTALAR_CHROME" = "1" ] && ! instalado google-chrome-stable; then
   passo "Instalando o Google Chrome"
   baixar_deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb "$debs/chrome.deb"
   aptq install -y "$debs/chrome.deb"
 else
-  pular
+  pular "$(instalado google-chrome-stable && echo 'Google Chrome já instalado' || echo 'Google Chrome desligado no topo')"
 fi
 
-if [ "$INSTALAR_TEAMVIEWER" = "1" ]; then
+if [ "$INSTALAR_TEAMVIEWER" = "1" ] && ! instalado teamviewer; then
   passo "Instalando o TeamViewer"
   baixar_deb https://download.teamviewer.com/download/linux/teamviewer_amd64.deb "$debs/teamviewer.deb"
   aptq install -y "$debs/teamviewer.deb"
 else
-  pular
+  pular "$(instalado teamviewer && echo 'TeamViewer já instalado' || echo 'TeamViewer desligado no topo')"
 fi
 
-if [ "$INSTALAR_VSCODE" = "1" ]; then
+if [ "$INSTALAR_VSCODE" = "1" ] && ! instalado code; then
   passo "Instalando o VS Code"
   wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "$debs/microsoft.gpg"
   sudo install -D -o root -g root -m 644 "$debs/microsoft.gpg" /etc/apt/keyrings/packages.microsoft.gpg
@@ -269,10 +278,10 @@ if [ "$INSTALAR_VSCODE" = "1" ]; then
   aptq update
   aptq install -y code
 else
-  pular
+  pular "$(instalado code && echo 'VS Code já instalado' || echo 'VS Code desligado no topo')"
 fi
 
-if [ "$INSTALAR_NAPS2" = "1" ]; then
+if [ "$INSTALAR_NAPS2" = "1" ] && ! instalado naps2; then
   passo "Instalando o NAPS2"
   # Versão .deb pelo repositório oficial (a Flatpak não enxerga todos os scanners)
   sudo mkdir -p /etc/apt/keyrings
@@ -282,13 +291,16 @@ if [ "$INSTALAR_NAPS2" = "1" ]; then
   aptq update
   aptq install -y naps2
 else
-  pular
+  pular "$(instalado naps2 && echo 'NAPS2 já instalado' || echo 'NAPS2 desligado no topo')"
 fi
 rm -rf "$debs"
 
 # 11. Tema Windows 11 (opcional) ------------------------------------------------
 #     Versão sem blur, de propósito: o desfoque pesa na placa Intel antiga.
 if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
+  if [ -d ~/.themes/"Fluent-round-${TEMA_MODO}" ] && [ -d ~/.local/share/icons/Fluent ]; then
+    pular "Tema Fluent já instalado"
+  else
   passo "Instalando o tema Fluent (cantos arredondados)"
   tmp=$(mktemp -d)
   # Tenta até 3 vezes, porque a conexão às vezes cai no meio do download
@@ -306,6 +318,7 @@ if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
   (cd "$tmp/gtk"   && ./install.sh --tweaks round)
   (cd "$tmp/icons" && ./install.sh)
   rm -rf "$tmp"
+  fi
 
   if command -v xfconf-query >/dev/null; then
     passo "Aplicando o visual"
