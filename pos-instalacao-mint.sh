@@ -14,7 +14,8 @@ TEMPERATURA_FILTRO=4000   # Kelvin. 6500 = sem filtro; 4500 leve; 4000 médio; 3
 INSTALAR_TEMA_FLUENT=1    # 1 = instala e aplica o tema Fluent (visual do Windows 11)
 TEMA_COR="dark"           # light (claro), dark (escuro) ou standard (misto)
 TEMA_TAMANHO="compact"    # compact (mais justo) ou standard
-ICONES="Fluent-dark"      # Fluent, Fluent-light ou Fluent-dark
+ICONES="Win11-dark"       # Win11 ou Win11-dark (ícones do Windows 11)
+                          # ou Fluent, Fluent-light, Fluent-dark
 FONTE="Inter Thin 10"               # interface. Mais legível: "Inter Light 10" ou "Inter 10"
 FONTE_MONO="Noto Sans Mono Thin 10" # terminal/código. Mais legível: "Noto Sans Mono Light 10"
 FONTE_TITULO="Inter Medium 10"      # título das janelas
@@ -27,10 +28,19 @@ CONFIGURAR_IMPRESSORA=1   # 1 = procura a HP na rede/USB e deixa como padrão (d
 APAGAR_TELA_MIN=15        # na tomada, a tela apaga após X min, SEM pedir senha (0 = nunca)
 LIGAR_FIREWALL=1          # 1 = liga o firewall (bloqueia conexões de fora; o resto segue normal)
 
-# Barra de tarefas centralizada: monte uma vez à mão, salve com
+# Barra de tarefas no estilo Windows 11 (ícones no meio, menu Iniciar com
+# pesquisa e grade de fixados, relógio em duas linhas no canto):
+BARRA_WIN11=1             # 1 = monta a barra (só se ainda não estiver montada)
+                          # 2 = remonta sempre (a barra atual vai para um backup)
+                          # 0 = não mexe na barra
+# Programas fixados na barra e no menu Iniciar, na ordem. Os que não estiverem
+# instalados são ignorados. Nome = arquivo em /usr/share/applications sem o .desktop
+FIXADOS=(firefox google-chrome thunar libreoffice-writer)
+
+# Se preferir uma barra montada à mão: salve com
 #   xfce4-panel-profiles save ~/painel-win11.tar.bz2
 # e guarde esse arquivo junto com este script. Se ele estiver na mesma pasta,
-# o script restaura a barra sozinho.
+# o script restaura essa barra em vez de montar a automática.
 PAINEL_SALVO="$(dirname "$(readlink -f "$0")")/painel-win11.tar.bz2"
 # Se o painel não estiver ao lado do script, ele tenta baixar deste repositório:
 REPO_RAW="https://raw.githubusercontent.com/gzmarques/mint-setup/main"
@@ -144,6 +154,10 @@ PACOTES=(
   mesa-utils redshift zram-tools gnupg gnome-keyring sassc
   fonts-noto-core fonts-noto-extra fonts-inter xfce4-panel-profiles
 )
+if [ "$BARRA_WIN11" != "0" ]; then
+  # Dock (faz o papel da barra de tarefas do Windows 11) e menu Iniciar
+  PACOTES+=(xfce4-docklike-plugin xfce4-whiskermenu-plugin)
+fi
 faltando=()
 for p in "${PACOTES[@]}"; do instalado "$p" || faltando+=("$p"); done
 if [ ${#faltando[@]} -gt 0 ]; then
@@ -334,9 +348,9 @@ case "$TEMA_TAMANHO" in compact) _tam="-compact" ;; *) _tam="" ;; esac
 TEMA="Fluent-round${_cor}${_tam}"
 if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
   if [ -d ~/.themes/"$TEMA" ] && [ -d ~/.local/share/icons/"$ICONES" ]; then
-    pular "Tema Fluent já instalado"
+    pular "Tema Fluent e ícones $ICONES já instalados"
   else
-  passo "Instalando o tema Fluent (cantos arredondados)"
+  passo "Instalando o tema Fluent e os ícones $ICONES"
   tmp=$(mktemp -d)
   # Tenta até 3 vezes, porque a conexão às vezes cai no meio do download
   clonar() {
@@ -348,11 +362,19 @@ if [ "$INSTALAR_TEMA_FLUENT" = "1" ]; then
     done
     return 1
   }
-  clonar https://github.com/vinceliuice/Fluent-gtk-theme.git  "$tmp/gtk"
-  clonar https://github.com/vinceliuice/Fluent-icon-theme.git "$tmp/icons"
-  # Instala só a variante escolhida (mais rápido que instalar todas)
-  (cd "$tmp/gtk"   && ./install.sh --tweaks round -c "$TEMA_COR" -s "$TEMA_TAMANHO")
-  (cd "$tmp/icons" && ./install.sh)
+  if [ ! -d ~/.themes/"$TEMA" ]; then
+    clonar https://github.com/vinceliuice/Fluent-gtk-theme.git "$tmp/gtk"
+    # Instala só a variante escolhida (mais rápido que instalar todas)
+    (cd "$tmp/gtk" && ./install.sh --tweaks round -c "$TEMA_COR" -s "$TEMA_TAMANHO")
+  fi
+  if [ ! -d ~/.local/share/icons/"$ICONES" ]; then
+    case "$ICONES" in
+      # Ícones do Windows 11 (instala Win11 e Win11-dark)
+      Win11*) clonar https://github.com/yeyushengfan258/Win11-icon-theme.git "$tmp/icons" ;;
+      *)      clonar https://github.com/vinceliuice/Fluent-icon-theme.git    "$tmp/icons" ;;
+    esac
+    (cd "$tmp/icons" && ./install.sh)
+  fi
   rm -rf "$tmp"
   fi
 
@@ -381,16 +403,160 @@ else
 fi
 
 # 12. Barra de tarefas no estilo Windows 11 -------------------------------------
+#     Fica assim, da esquerda para a direita:
+#       [espaço] [Iniciar] [programas fixados e abertos] [espaço] [bandeja] [relógio]
+#     Os dois espaços se esticam e empurram o Iniciar e o dock para o meio.
+
+# A barra já foi montada antes? (tem o dock nela)
+barra_win11_montada() {
+  xfconf-query -c xfce4-panel -lv 2>/dev/null | grep -qE '^/plugins/plugin-[0-9]+ +docklike$'
+}
+
+# Acha o .desktop de cada programa de FIXADOS que estiver instalado
+fixados_instalados() {
+  local nome d
+  for nome in "${FIXADOS[@]}"; do
+    for d in /usr/share/applications ~/.local/share/applications; do
+      [ -f "$d/$nome.desktop" ] && { echo "$d/$nome.desktop"; break; }
+    done
+  done
+}
+
+montar_barra_win11() {
+  local data cfg n=0 ids=() args=() fixados=() p P W C icone versao
+  data=$(date +%Y%m%d-%H%M%S)
+  cfg=~/.config/xfce4/panel
+  mapfile -t fixados < <(fixados_instalados)
+
+  xq()   { xfconf-query -c xfce4-panel -p "$1" -n -t "$2" -s "$3"; }
+  novo() { n=$((n + 1)); ids+=("$n"); xq "/plugins/plugin-$n" string "$1"; }
+  tem_plugin() { [ -f "/usr/share/xfce4/panel/plugins/$1.desktop" ]; }
+
+  # Guarda a barra atual antes de mexer (nada é apagado)
+  if xfce4-panel-profiles save ~/painel-antes-win11-"$data".tar.bz2 >/dev/null 2>&1; then
+    echo "Barra antiga guardada. Para voltar a ela:"
+    echo "  xfce4-panel-profiles load ~/painel-antes-win11-$data.tar.bz2"
+  fi
+  # Configurações antigas dos itens da barra vão para uma pasta de backup
+  [ -d "$cfg" ] && mv "$cfg" "$cfg.bak.$data"
+  mkdir -p "$cfg"
+
+  # Começa do zero (é o mesmo que o xfce4-panel-profiles faz ao carregar)
+  xfconf-query -c xfce4-panel -p /panels  -r -R 2>/dev/null || true
+  xfconf-query -c xfce4-panel -p /plugins -r -R 2>/dev/null || true
+
+  # Espaço que se estica (empurra o resto para o meio)
+  novo separator
+  xq "/plugins/plugin-$n/style"  uint 0      # transparente, sem linha
+  xq "/plugins/plugin-$n/expand" bool true
+
+  # Botão Iniciar: Whisker Menu com cara de menu do Windows 11
+  novo whiskermenu
+  W="/plugins/plugin-$n"
+  xq "$W/view-mode"                   int  0     # grade de ícones
+  xq "$W/default-category"            int  0     # abre nos Favoritos (os fixados)
+  xq "$W/position-search-alternate"   bool false # pesquisa no topo
+  xq "$W/position-profile-alternate"  bool true  # foto e nome embaixo
+  xq "$W/category-show-name"          bool false # categorias só como ícones (lista fininha)
+  xq "$W/launcher-show-description"   bool false
+  xq "$W/show-button-title"           bool false
+  xq "$W/menu-width"                  int  600
+  xq "$W/menu-height"                 int  600
+  # Só Bloquear, Reiniciar e Desligar à mostra
+  for C in settings switchuser logoutuser suspend hibernate logout menueditor profile; do
+    xq "$W/show-command-$C" bool false
+  done
+  for C in lockscreen restart shutdown; do
+    xq "$W/show-command-$C" bool true
+  done
+  # Logo do Windows 11 colorido no botão (vem com os ícones Win11)
+  icone=~/.local/share/icons/Win11/status/32/start-here.svg
+  [ -f "$icone" ] && xq "$W/button-icon" string "$icone"
+  # Fixados na grade do menu
+  if [ ${#fixados[@]} -gt 0 ]; then
+    args=()
+    for p in "${fixados[@]}"; do args+=(-t string -s "$(basename "$p")"); done
+    xfconf-query -c xfce4-panel -p "$W/favorites" -n -a "${args[@]}"
+  fi
+
+  # Dock: programas fixados e abertos no mesmo lugar, como no Windows 11
+  novo docklike
+  if [ ${#fixados[@]} -gt 0 ]; then
+    { echo "[user]"; printf 'pinned='; printf '%s;' "${fixados[@]}"; echo; } > "$cfg/docklike-$n.rc"
+  fi
+
+  # Outro espaço que se estica
+  novo separator
+  xq "/plugins/plugin-$n/style"  uint 0
+  xq "/plugins/plugin-$n/expand" bool true
+
+  # Bandeja (rede, atualizações...), som, energia e notificações, se existirem
+  for p in systray xapp-status-plugin pulseaudio power-manager-plugin notification-plugin; do
+    tem_plugin "$p" && novo "$p"
+  done
+
+  # Relógio em duas linhas: hora em cima, data embaixo
+  novo clock
+  xq "/plugins/plugin-$n/mode"                uint   2   # digital
+  xq "/plugins/plugin-$n/digital-layout"      uint   1   # hora e depois data
+  xq "/plugins/plugin-$n/digital-time-format" string "%H:%M"
+  xq "/plugins/plugin-$n/digital-date-format" string "%d/%m/%Y"
+  xq "/plugins/plugin-$n/tooltip-format"      string "%A, %d de %B de %Y"
+
+  # A barra em si: embaixo, largura toda, 48 px de altura, travada
+  P=/panels/panel-1
+  xfconf-query -c xfce4-panel -p /panels -n -a -t int -s 1
+  args=()
+  for p in "${ids[@]}"; do args+=(-t int -s "$p"); done
+  xfconf-query -c xfce4-panel -p "$P/plugin-ids" -n -a "${args[@]}"
+  xq "$P/position"        string "p=8;x=0;y=0"
+  xq "$P/mode"            uint   0     # horizontal
+  xq "$P/size"            uint   48
+  xq "$P/nrows"           uint   1
+  xq "$P/icon-size"       uint   24
+  xq "$P/position-locked" bool   true
+  # A largura mudou de tipo no Xfce 4.20 (antes era número inteiro)
+  versao=$(xfce4-panel --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1)
+  if [ "$(printf '%s\n4.19\n' "${versao:-4.18}" | sort -V | head -n1)" = "4.19" ]; then
+    xq "$P/length" double 100
+  else
+    xq "$P/length" uint 100
+  fi
+  if [ "$TEMA_COR" = "dark" ]; then xq "$P/dark-mode" bool true; fi
+
+  # Reinicia a barra para ela ler tudo de novo. O dock é fechado antes para
+  # não regravar por cima a lista de fixados que acabamos de escrever.
+  pkill '^panel-[0-9]+-dockl' 2>/dev/null || true
+  if pgrep -x xfce4-panel >/dev/null; then
+    xfce4-panel -r
+  else
+    (setsid xfce4-panel >/dev/null 2>&1 &)
+  fi
+  echo "Barra montada: ${#fixados[@]} programa(s) fixado(s)."
+}
+
 if [ ! -f "$PAINEL_SALVO" ] && [[ "$REPO_RAW" != *SEU-USUARIO* ]]; then
   PAINEL_SALVO="$(mktemp -d)/painel-win11.tar.bz2"
   wget -q --tries=5 -O "$PAINEL_SALVO" "$REPO_RAW/painel-win11.tar.bz2" || rm -f "$PAINEL_SALVO"
 fi
+modo_barra=nada; motivo_barra="Barra de tarefas: BARRA_WIN11=0 no topo"
 if [ -s "$PAINEL_SALVO" ]; then
-  passo "Restaurando a barra de tarefas salva"
-  xfce4-panel-profiles load "$PAINEL_SALVO"
+  modo_barra=salva; nome_barra="Restaurando a barra de tarefas salva"
+elif ! command -v xfconf-query >/dev/null; then
+  motivo_barra="Barra de tarefas: Xfce não encontrado"
+elif [ "$BARRA_WIN11" = "2" ] || { [ "$BARRA_WIN11" = "1" ] && ! barra_win11_montada; }; then
+  modo_barra=win11; nome_barra="Montando a barra no estilo Windows 11"
+elif [ "$BARRA_WIN11" = "1" ]; then
+  motivo_barra="Barra Windows 11 já montada (para remontar: BARRA_WIN11=2)"
+fi
+if [ "$modo_barra" = "nada" ]; then
+  pular "$motivo_barra"
 else
-  pular
-  echo -e "\n(Barra de tarefas: nenhum painel-win11.tar.bz2 ao lado do script; pulei.)"
+  passo "$nome_barra"
+  case "$modo_barra" in
+    salva) xfce4-panel-profiles load "$PAINEL_SALVO" ;;
+    win11) montar_barra_win11 ;;
+  esac
 fi
 
 # 13. Sem bloqueio de tela por tempo (a bateria está morta: vive na tomada) -----
