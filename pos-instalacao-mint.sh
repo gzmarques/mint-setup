@@ -6,8 +6,8 @@
 # =============================================================================
 
 # ---- Ajuste aqui -------------------------------------------------------------
-GIT_NOME="Seu Nome"
-GIT_EMAIL="seu@email.com"
+GIT_NOME="Guilherme"
+GIT_EMAIL="16138982+gzmarques@users.noreply.github.com"
 TEMPERATURA_FILTRO=4000   # Kelvin. 6500 = sem filtro; 4500 leve; 4000 médio; 3500 forte
 INSTALAR_TEMA_FLUENT=1    # 1 = instala e aplica o tema Fluent (visual do Windows 11)
 TEMA_MODO="Light"         # "Light" (claro) ou "Dark" (escuro)
@@ -27,7 +27,7 @@ LIGAR_FIREWALL=1          # 1 = liga o firewall (bloqueia conexões de fora; o r
 # o script restaura a barra sozinho.
 PAINEL_SALVO="$(dirname "$(readlink -f "$0")")/painel-win11.tar.bz2"
 # Se o painel não estiver ao lado do script, ele tenta baixar deste repositório:
-REPO_RAW="https://raw.githubusercontent.com/SEU-USUARIO/mint-setup/main"
+REPO_RAW="https://raw.githubusercontent.com/gzmarques/mint-setup/main"
 # -----------------------------------------------------------------------------
 
 set -e
